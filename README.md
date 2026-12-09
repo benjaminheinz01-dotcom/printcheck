@@ -4,29 +4,35 @@
 
 Gedacht für den medizinischen 3D-Druck: Modelle, die aus CT-Bildern segmentiert wurden (z. B. Knochen für die OP-Planung in der Unfallchirurgie), haben oft typische Fehler wie Löcher, lose Segmentierungsreste, umgedrehte Flächen oder zu dünne Strukturen. printcheck findet diese Fehler, zeigt sie als Ampel-Bericht an und repariert einfache Fälle automatisch.
 
+Beispiel: eine **echte Beckenfraktur** aus einem CT (öffentlicher Datensatz, siehe [Beispielmodelle](#beispielmodelle)):
+
 ```
 printcheck – Druckbarkeitsprüfung
-Datei: cube_with_hole.stl
+Datei: Beckenfraktur_PENGWIN-006.stl
 
 Kennzahlen
-  Abmessungen   20,0 × 20,0 × 20,0 mm
-  Volumen       –  (nicht bestimmbar: Oberfläche offen oder Normalen uneinheitlich)
-  Oberfläche    20,00 cm²
-  Dreiecke      10
+  Abmessungen   249,5 × 144,8 × 188,0 mm
+  Oberfläche    1.380,35 cm²
+  Dreiecke      538.964
 
 Prüfungen
   ✖ Fehler     Wasserdicht
-               Die Oberfläche ist nicht geschlossen. ...
   ✖ Fehler     Löcher & offene Kanten
-               Gefunden: 1 Loch mit insgesamt 4 offenen Kanten.
-  ✔ Bestanden  Wandstärke
-  ✔ Bestanden  Lose Teile / getrennte Körper
-  ✔ Bestanden  Normalen-Ausrichtung
+               Gefunden: 215 nicht-mannigfaltige Kanten (mehr als zwei Dreiecke an einer Kante).
+  ▲ Warnung    Wandstärke
+               1,1 % der Oberfläche ist dünner als 0,8 mm ...
+  ▲ Warnung    Lose Teile / getrennte Körper
+               252 getrennte Körper: Hauptkörper, 6 weitere große Teile: Teil 2 (93,7 %), Teil 3 (7,8 %), ...
+               dazu 245 sehr kleine lose Teile (je < 1 % des Hauptkörpers). Gewollt (z. B. mehrere
+               Fragmente) oder Segmentierungsrest?
+  ✖ Fehler     Normalen-Ausrichtung
 
-Gesamt: ✖ FEHLER  (3 bestanden, 0 Warnungen, 2 Fehler)
+Gesamt: ✖ FEHLER  (0 bestanden, 2 Warnungen, 3 Fehler)
 ```
 
-![printcheck Web-Oberfläche: Demo-Knochenmodell mit markiertem Loch (gelb), zu dünner Wand (orange) und losen Splittern (lila)](docs/web-oberflaeche.jpg)
+Die Fehler sind typisch für Fraktur-Segmentierungen: Die Fragmente liegen ohne Spalt aneinander, sodass an den Bruchflächen Kanten von mehr als zwei Dreiecken geteilt werden. Dazu kommen hunderte winzige Segmentierungsreste. So gedruckt, würde der Slicer die Bruchflächen falsch deuten.
+
+![printcheck Web-Oberfläche: echte Beckenfraktur, jedes Fragment in eigener Farbe markiert](docs/web-oberflaeche.jpg)
 
 ## Funktionen
 
@@ -103,18 +109,14 @@ Der Server läuft nur auf dem eigenen Rechner (`127.0.0.1`), Dateien werden im A
 
 ## Beispielmodelle
 
-Im Ordner `examples/` liegen selbst erzeugte Testmodelle mit je einem typischen Fehler (neu erzeugen mit `python examples/generate_examples.py`):
+Im Ordner `examples/` liegen zwei **echte CT-Segmentierungen** aus öffentlichen, anonymisierten Datensätzen (Herkunft und Lizenzen: [`examples/QUELLEN.md`](examples/QUELLEN.md)):
 
-| Datei | Inhalt | Erwartetes Ergebnis |
+| Datei | Inhalt | Ergebnis |
 |---|---|---|
-| `cube.stl` | sauberer Würfel 20 mm | Bestanden |
-| `cube_with_hole.stl` | Würfel mit fehlender Deckfläche | Fehler (Loch) |
-| `cube_flipped_face.stl` | ein Dreieck umgedreht | Fehler (Normalen) |
-| `cube_inverted.stl` | alle Normalen nach innen | Fehler (Normalen) |
-| `hollow_box.stl` | Hohlkörper, 2 mm Wand | Bestanden (Hohlraum erkannt) |
-| `thin_wall_box.stl` | Hohlkörper, 0,4 mm Wand | Fehler (Wandstärke) |
-| `two_bodies.stl` | Würfel + kleines loses Teil | Warnung (loses Teil) |
-| `demo_bone.stl` | stilisierter Röhrenknochen (Rotationskörper) mit Markhöhle, einseitig zu dünner Wand, Loch und 3 Splittern – **kein Patientenmodell** | Fehler (Loch, Wandstärke), Warnung (lose Teile) |
+| `Beckenfraktur_PENGWIN-006.stl` | Becken mit Fraktur, Kreuzbein in 4 und rechtes Hüftbein in 2 Fragmenten (PENGWIN-Challenge, CC BY 4.0) | Fehler: Fragmente berühren sich ohne Spalt, viele kleine Segmentierungsreste |
+| `Femur_NIH-3DPX-000168.stl` | Oberschenkelknochen aus dem CT eines Beins (NIH 3D, Public Domain) | Warnung: nur winzige dünne Stellen, sonst druckfertig |
+
+Die automatischen Tests verwenden zusätzlich kleine, selbst erzeugte Modelle mit je einem bekannten Fehler (Würfel mit Loch, umgedrehte Fläche, zu dünne Wand …). Sie entstehen bei jedem Testlauf neu aus `printcheck_core/samples.py`.
 
 ## Tests
 
@@ -139,7 +141,7 @@ python -m pytest
 
 ## Datenschutz
 
-Das Repository enthält **keine Patientendaten**, nur selbst erzeugte Testmodelle. Echte Scans oder daraus abgeleitete Modelle gehören nicht in dieses Repository (der Ordner `private/` und DICOM/NIfTI-Dateien sind per `.gitignore` ausgeschlossen).
+Das Repository enthält **keine eigenen Patientendaten**. Die beiden Beispielmodelle stammen aus öffentlichen, anonymisierten Forschungsdatensätzen mit freier Lizenz (siehe [`examples/QUELLEN.md`](examples/QUELLEN.md)). Eigene Scans oder daraus abgeleitete Modelle gehören nicht in dieses Repository (der Ordner `private/` und DICOM/NIfTI-Dateien sind per `.gitignore` ausgeschlossen).
 
 ## Projektstruktur
 
@@ -150,13 +152,13 @@ printcheck_core/
   repair.py                automatische Reparatur
   report_terminal.py       Terminal-Bericht
   report_html.py           HTML-Bericht
-  samples.py               Erzeugung der Testmodelle
+  samples.py               Erzeugung der Testmodelle für die Tests
   model.py                 Datenstrukturen (Status, Ergebnis, Bericht)
   cli.py                   Kommandozeilen-Optionen
 webapp/
   app.py                   lokaler Webserver (Flask) mit API
   static/                  Oberfläche (HTML, CSS, JavaScript) + three.js
-examples/                  Beispiel-STLs + Generator
+examples/                  echte Beispiel-STLs + Quellenangaben
 tests/                     automatische Tests (pytest)
 ```
 

@@ -21,9 +21,23 @@ def decode(b64, dtype):
     return np.frombuffer(base64.b64decode(b64), dtype=dtype)
 
 
+def upload(stl_file, name):
+    return {"file": (io.BytesIO(stl_file(name).read_bytes()), f"{name}.stl")}
+
+
 def test_examples_are_listed(client):
     names = client.get("/api/examples").get_json()
-    assert "cube_with_hole" in names and "demo_bone" in names
+    assert names == ["Beckenfraktur_PENGWIN-006", "Femur_NIH-3DPX-000168"]
+
+
+def test_real_example_is_analysed(client):
+    # Real CT segmentation (NIH femur): closed and consistently oriented.
+    res = client.post("/api/analyze", data={"example": "Femur_NIH-3DPX-000168"})
+    assert res.status_code == 200
+    body = res.get_json()
+    status = {c["key"]: c["status"] for c in body["checks"]}
+    assert status["watertight"] == "pass" and status["normals"] == "pass"
+    assert body["metrics"]["triangles"] == 33_990
 
 
 def test_analyze_upload_returns_geometry_and_problem_faces(client, stl_file):
@@ -47,8 +61,9 @@ def test_analyze_upload_returns_geometry_and_problem_faces(client, stl_file):
     assert len(hole_edges) == 4                       # square hole = 4 rim edges
 
 
-def test_repair_returns_downloadable_stl(client):
-    res = client.post("/api/repair", data={"example": "cube_with_hole"})
+def test_repair_returns_downloadable_stl(client, stl_file):
+    res = client.post("/api/repair", data=upload(stl_file, "cube_with_hole"),
+                      content_type="multipart/form-data")
     body = res.get_json()
     assert body["overall"]["status"] == "pass"
     assert body["repaired_filename"] == "cube_with_hole_repariert.stl"
@@ -58,8 +73,8 @@ def test_repair_returns_downloadable_stl(client):
 @pytest.mark.parametrize("form, message", [
     ({"example": "../../etc/passwd"}, "Unbekanntes Beispielmodell"),
     ({}, "Keine Datei"),
-    ({"example": "cube", "min_wall": "abc"}, "keine Zahl"),
-    ({"example": "cube", "min_wall": "-1"}, "zwischen 0 und 50"),
+    ({"example": "Femur_NIH-3DPX-000168", "min_wall": "abc"}, "keine Zahl"),
+    ({"example": "Femur_NIH-3DPX-000168", "min_wall": "-1"}, "zwischen 0 und 50"),
 ])
 def test_bad_requests_are_rejected(client, form, message):
     res = client.post("/api/analyze", data=form)

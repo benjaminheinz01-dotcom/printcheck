@@ -1,7 +1,7 @@
 """Small, self-generated test models (no patient data).
 
 Each function returns a ``trimesh.Trimesh`` with one typical defect. The
-models are used by the tests and by ``examples/generate_examples.py``.
+models are used by the automated tests (see ``tests/conftest.py``).
 All sizes are in millimetres.
 """
 

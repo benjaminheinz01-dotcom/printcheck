@@ -649,7 +649,8 @@ $("toggleXray").addEventListener("click", (e) => {
 
 // Fill the example list.
 fetch("/api/examples").then((r) => r.json()).then((names) => {
-  for (const n of names) $("example").append(new Option(n, n));
+  // "Beckenfraktur_PENGWIN-006" -> label "Beckenfraktur (PENGWIN-006)"
+  for (const n of names) $("example").append(new Option(n.replace(/_(.+)$/, " ($1)"), n));
 }).catch(() => {});
 
 // Expose state for debugging in the browser console.
