@@ -26,6 +26,8 @@ Prüfungen
 Gesamt: ✖ FEHLER  (3 bestanden, 0 Warnungen, 2 Fehler)
 ```
 
+![printcheck Web-Oberfläche: Demo-Knochenmodell mit markiertem Loch (gelb), zu dünner Wand (orange) und losen Splittern (lila)](docs/web-oberflaeche.jpg)
+
 ## Funktionen
 
 | Prüfung | Was wird geprüft? | Ampel |
@@ -165,3 +167,7 @@ tests/                     automatische Tests (pytest)
 ---
 
 Entwickelt mit KI-Unterstützung (Claude Code).
+
+## Lizenz
+
+[MIT](LICENSE) – frei verwendbar, auch zum Weiterentwickeln.
