@@ -97,6 +97,13 @@ def _report_to_json(mesh, report, repair_actions=None) -> dict:
             "face_count": len(c.face_indices),
             "faces": _b64(np.asarray(c.face_indices), np.uint32),
             "edges": _b64(np.asarray(c.edges).reshape(-1), np.uint32),
+            "groups": [{
+                "label": g["label"],
+                "percent": g["percent"],
+                "small": g["small"],
+                "face_count": len(g["faces"]),
+                "faces": _b64(np.asarray(g["faces"]), np.uint32),
+            } for g in c.groups],
         })
     m = report.metrics
     return {

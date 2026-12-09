@@ -205,15 +205,32 @@ def check_bodies(mesh: trimesh.Trimesh) -> CheckResult:
         return CheckResult("bodies", "Lose Teile / getrennte Körper", Status.PASS, msg, details)
 
     largest = bodies[0][1]
-    loose = [b for b in bodies[1:] if b[1] < LOOSE_PART_RATIO * largest]
-    details["loose_parts"] = len(loose)
-    faces = sorted(int(f) for b in bodies[1:] for f in b[0])
-    msg = f"{len(bodies)} getrennte Körper gefunden"
-    if loose:
-        msg += (f", davon {_plural(len(loose), 'sehr kleines loses Teil', 'sehr kleine lose Teile')} "
-                f"(< {_de(LOOSE_PART_RATIO * 100)} % des Hauptkörpers)")
+    groups = []
+    for number, (part_faces, size) in enumerate(bodies[1:], start=2):
+        percent = 100.0 * size / largest if largest > 0 else 0.0
+        groups.append({
+            "label": f"Teil {number}",
+            "faces": sorted(int(f) for f in part_faces),
+            "percent": round(percent, 3),
+            "small": size < LOOSE_PART_RATIO * largest,
+        })
+    small = [g for g in groups if g["small"]]
+    big = [g for g in groups if not g["small"]]
+    details["loose_parts"] = len(small)
+    details["separate_parts"] = len(big)
+    faces = sorted(f for g in groups for f in g["faces"])
+
+    msg = f"{len(bodies)} getrennte Körper: Hauptkörper"
+    if big:
+        shown = ", ".join(f"{g['label']} ({_de(g['percent'], 1)} %)" for g in big[:8])
+        more = f" und {len(big) - 8} weitere" if len(big) > 8 else ""
+        msg += f", {_plural(len(big), 'weiteres großes Teil', 'weitere große Teile')}: {shown}{more}"
+    if small:
+        msg += (f", dazu {_plural(len(small), 'sehr kleines loses Teil', 'sehr kleine lose Teile')} "
+                f"(je < {_de(LOOSE_PART_RATIO * 100)} % des Hauptkörpers)")
     msg += ". Gewollt (z. B. mehrere Fragmente) oder Segmentierungsrest?"
-    return CheckResult("bodies", "Lose Teile / getrennte Körper", Status.WARN, msg, details, faces)
+    return CheckResult("bodies", "Lose Teile / getrennte Körper", Status.WARN, msg, details,
+                       faces, groups=groups)
 
 
 def _inside_any(bounds: np.ndarray, others: List[np.ndarray]) -> bool:

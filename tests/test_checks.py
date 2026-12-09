@@ -76,6 +76,25 @@ def test_loose_part_is_detected(stl_file):
     assert check.details["bodies"] == 2
     assert check.details["loose_parts"] == 1
     assert len(check.face_indices) == 12                 # the 12 triangles of the small cube
+    assert len(check.groups) == 1 and check.groups[0]["small"]
+
+
+def test_each_fragment_is_reported_separately():
+    # Like a fracture: a main body, two larger fragments and one tiny crumb.
+    import trimesh
+    from printcheck_core.checks import analyze
+    parts = [trimesh.creation.box((20, 20, 20))]
+    for i, edge in enumerate((10.0, 8.0, 1.0)):
+        b = trimesh.creation.box((edge, edge, edge))
+        b.apply_translation([30.0 * (i + 1), 0, 0])
+        parts.append(b)
+    report = analyze(trimesh.util.concatenate(parts), "fraktur.stl", 0.8)
+    check = next(c for c in report.checks if c.key == "bodies")
+    assert [g["small"] for g in check.groups] == [False, False, True]
+    assert check.groups[0]["percent"] == pytest.approx(12.5)        # 10^3 / 20^3
+    assert all(len(g["faces"]) == 12 for g in check.groups)       # faces kept per part
+    assert check.details["separate_parts"] == 2 and check.details["loose_parts"] == 1
+    assert "Teil 2 (12,5 %)" in check.message
 
 
 def test_missing_file_raises(tmp_path):

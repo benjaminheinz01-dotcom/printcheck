@@ -38,6 +38,9 @@ class CheckResult:
     # Problem edges as pairs of vertex indices (e.g. the rims of holes),
     # drawn as lines in the web viewer.
     edges: List[List[int]] = field(default_factory=list)
+    # Optional split of face_indices into separate problem objects, e.g. one
+    # entry per loose part: {"label", "faces", "percent", "small"}.
+    groups: List[Dict[str, object]] = field(default_factory=list)
 
 
 @dataclass

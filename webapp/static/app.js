@@ -10,6 +10,10 @@ import { LineMaterial } from "/static/vendor/lines/LineMaterial.js";
 // Colours
 // ------------------------------------------------------------------
 const BASE_COLOR = new THREE.Color("#d8d2c2");          // neutral "bone" colour
+// Every bigger loose part gets its own colour, so neighbouring fragments can
+// be told apart. Tiny parts (< 1 % of the main body) share one muted colour.
+const PART_COLORS = ["#b57bff", "#4f8cff", "#2ec27e", "#ff6ec7", "#a3e635", "#14b8a6", "#8b5cf6", "#f472b6"];
+const SMALL_PART_COLOR = "#6d5a8c";
 // Highlight colour per check. Checks without own triangles (watertight)
 // are not listed. Order = priority: later entries paint over earlier ones.
 const HIGHLIGHT = {
@@ -36,6 +40,7 @@ function decode(b64, ArrayType) {
 }
 
 /** German number format: 1234.5 -> "1.234,5" */
+const pct = (v) => (v < 0.1 ? "< 0,1 %" : fmt(v, 1) + " %");
 const fmt = (v, digits = 2) =>
   v === null || v === undefined ? "–"
     : v.toLocaleString("de-DE", { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -239,6 +244,18 @@ function resetView() {
  * but in 3D) and join neighbouring occupied cells into one spot.
  * Returns spots sorted by size: [{ faces, centre, normal, size }, ...].
  */
+function spotOfFaces(faceIds) {
+  const pos = modelMesh.geometry.attributes.position;
+  modelGroup.updateMatrixWorld();
+  const box = new THREE.Box3();
+  const p = new THREE.Vector3();
+  for (const f of faceIds) {
+    for (let k = 0; k < 3; k++) box.expandByPoint(p.fromBufferAttribute(pos, f * 3 + k).applyMatrix4(modelGroup.matrixWorld));
+  }
+  // A closed part has no single outward direction -> showSpot looks from the model centre outwards.
+  return { faces: faceIds, centre: box.getCenter(new THREE.Vector3()), size: box.getSize(new THREE.Vector3()).length(), normal: null };
+}
+
 function clusterFaces(faceIds) {
   const pos = modelMesh.geometry.attributes.position;
   modelGroup.updateMatrixWorld();
@@ -346,6 +363,7 @@ const state = {
   view: "original",
   visible: {},           // check key -> highlight on/off
   faceCache: {},         // check key -> Uint32Array of faces (current view)
+  groupCache: {},        // check key -> [{ label, percent, small, faces, color }]
 };
 
 const current = () => state.results[state.view];
@@ -362,13 +380,18 @@ function recolor() {
   for (const key of Object.keys(HIGHLIGHT)) {
     const faces = state.faceCache[key];
     if (!faces || !state.visible[key]) continue;
-    c.set(HIGHLIGHT[key].color);
-    for (const f of faces) {
-      for (let k = 0; k < 3; k++) {
-        const j = (f * 3 + k) * 3;
-        arr[j] = c.r; arr[j + 1] = c.g; arr[j + 2] = c.b;
+    const groups = state.groupCache[key];
+    const paint = (list, color) => {
+      c.set(color);
+      for (const f of list) {
+        for (let k = 0; k < 3; k++) {
+          const j = (f * 3 + k) * 3;
+          arr[j] = c.r; arr[j + 1] = c.g; arr[j + 2] = c.b;
+        }
       }
-    }
+    };
+    if (groups && groups.length) groups.forEach((g) => paint(g.faces, g.color));
+    else paint(faces, HIGHLIGHT[key].color);
   }
   colors.needsUpdate = true;
   if (edgeLines) edgeLines.visible = !!state.visible.open_edges;
@@ -411,9 +434,19 @@ function renderResults() {
 
   // Checks
   state.faceCache = {};
+  state.groupCache = {};
   $("checks").innerHTML = "";
   for (const check of r.checks) {
     state.faceCache[check.key] = decode(check.faces, Uint32Array);
+    let bigIndex = 0;
+    state.groupCache[check.key] = (check.groups || []).map((g) => ({
+      ...g,
+      faces: decode(g.faces, Uint32Array),
+      color: g.small ? SMALL_PART_COLOR : PART_COLORS[bigIndex++ % PART_COLORS.length],
+    }));
+    const groups = state.groupCache[check.key];
+    const bigParts = groups.filter((g) => !g.small);
+    const smallParts = groups.filter((g) => g.small);
     if (!(check.key in state.visible)) state.visible[check.key] = true;
     const hl = HIGHLIGHT[check.key];
     const el = document.createElement("div");
@@ -431,7 +464,15 @@ function renderResults() {
       <div class="head"><span class="badge">${STATUS_SYMBOL[check.status]} ${check.label}</span>
         ${escapeHtml(check.title)}</div>
       ${controlsHtml}
-      <div class="msg">${escapeHtml(check.message)}</div>`;
+      <div class="msg">${escapeHtml(check.message)}</div>
+      ${groups.length ? `<ul class="parts">
+        ${bigParts.map((g, i) => `<li><i class="swatch" style="--hl:${g.color}"></i>
+          <span>${escapeHtml(g.label)} · ${pct(g.percent)} des Hauptkörpers</span>
+          <button class="mini" data-part="${i}">Zeigen</button></li>`).join("")}
+        ${smallParts.length ? `<li class="small"><i class="swatch" style="--hl:${SMALL_PART_COLOR}"></i>
+          <span>+ ${smallParts.length} ${smallParts.length === 1 ? "sehr kleines Teil" : "sehr kleine Teile"}
+          (je &lt; 1 %, zusammen ${pct(smallParts.reduce((s, g) => s + g.percent, 0))}) – nur aufgezählt</span></li>` : ""}
+      </ul>` : ""}`;
     const toggleBtn = el.querySelector('[data-act="toggle"]');
     const setToggle = (on) => {
       state.visible[check.key] = on;
@@ -446,14 +487,26 @@ function renderResults() {
     let spotIndex = -1;
     el.querySelector('[data-act="focus"]')?.addEventListener("click", (e) => {
       if (!modelMesh) return;
-      if (!spots) spots = clusterFaces(state.faceCache[check.key]);
+      if (!spots) {
+        spots = groups.length
+          ? bigParts.map((g) => ({ ...spotOfFaces(g.faces), label: g.label }))
+          : clusterFaces(state.faceCache[check.key]);
+        // Only tiny parts: there is nothing worth flying to one by one.
+        if (!spots.length) spots = [spotOfFaces(state.faceCache[check.key])];
+      }
       if (!spots.length) return;
       if (!state.visible[check.key]) setToggle(true);   // what we show must be coloured
       spotIndex = (spotIndex + 1) % spots.length;
       showSpot(spots[spotIndex]);
+      const what = spots[spotIndex].label || `Stelle ${spotIndex + 1}`;
       e.currentTarget.textContent = spots.length > 1
-        ? `Stelle ${spotIndex + 1}/${spots.length} → nächste` : "Zeigen";
+        ? `${what} (${spotIndex + 1}/${spots.length}) → nächste` : "Zeigen";
     });
+    el.querySelectorAll("[data-part]").forEach((btn) => btn.addEventListener("click", () => {
+      if (!modelMesh) return;
+      if (!state.visible[check.key]) setToggle(true);
+      showSpot(spotOfFaces(bigParts[Number(btn.dataset.part)].faces));
+    }));
     $("checks").appendChild(el);
   }
 
@@ -473,8 +526,16 @@ function renderResults() {
 function renderLegend() {
   const r = current();
   const items = r ? r.checks.filter((c) => HIGHLIGHT[c.key] && c.face_count > 0 && state.visible[c.key]) : [];
-  const entries = items.map((c) =>
-    `<span><i class="swatch" style="--hl:${HIGHLIGHT[c.key].color}"></i>${HIGHLIGHT[c.key].name}</span>`);
+  const entries = items.map((c) => {
+    const groups = state.groupCache[c.key] || [];
+    if (!groups.length) {
+      return `<span><i class="swatch" style="--hl:${HIGHLIGHT[c.key].color}"></i>${HIGHLIGHT[c.key].name}</span>`;
+    }
+    const big = groups.filter((g) => !g.small).slice(0, PART_COLORS.length);
+    const swatches = big.map((g) => `<i class="swatch" style="--hl:${g.color}"></i>`).join("");
+    const small = groups.some((g) => g.small) ? `<i class="swatch" style="--hl:${SMALL_PART_COLOR}"></i>` : "";
+    return `<span>${swatches}${small}Lose Teile</span>`;
+  });
   if (edgeLines && edgeLines.visible) {
     entries.push(`<span><i class="line-swatch" style="--hl:${EDGE_COLOR}"></i>Offene Kante</span>`);
   }
