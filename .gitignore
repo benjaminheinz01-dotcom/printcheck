@@ -19,3 +19,6 @@ private/
 *.dcm
 *.nii
 *.nii.gz
+
+# Third-party models (own licenses, not part of this repo)
+modelle_extern/

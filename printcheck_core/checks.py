@@ -33,6 +33,10 @@ SEARCH_FACTOR = 3.0
 # 5 s for 330,000 triangles on a laptop.
 DEFAULT_SAMPLES = 200_000
 
+# Rays per batch in the wall-thickness check; limits memory use (see
+# _short_ray_thickness).
+RAY_BATCH = 10_000
+
 
 # --------------------------------------------------------------------------
 # Loading
@@ -299,7 +303,8 @@ def check_thin_walls(mesh: trimesh.Trimesh, min_wall: float = 0.8,
         return CheckResult("thin_walls", "Wandstärke", Status.PASS, msg + note + ".", details)
 
     status = Status.FAIL if thin_ratio > THIN_WALL_FAIL_RATIO else Status.WARN
-    msg = (f"{_de(thin_ratio * 100, 1)} % der Oberfläche ist dünner als {_de(min_wall)} mm "
+    share = "weniger als 0,1 %" if thin_ratio < 0.001 else f"{_de(thin_ratio * 100, 1)} %"
+    msg = (f"{share} der Oberfläche ist dünner als {_de(min_wall)} mm "
            f"(dünnste Stelle ca. {_de(min_measured)} mm){note}.")
     return CheckResult("thin_walls", "Wandstärke", status, msg, details, faces)
 
@@ -315,13 +320,26 @@ def _short_ray_thickness(mesh: trimesh.Trimesh, face_ids: np.ndarray,
     and tests each one against many triangles across the whole model - about
     260 s for a 330,000-triangle model. Here every ray is a short segment, so
     a spatial index (R-tree) returns only the few triangles near it.
+
+    Rays are processed in batches: a model with very small triangles (e.g. a
+    detailed skull) can have hundreds of candidate triangles per ray, and
+    holding all (ray, triangle) pairs at once would need many gigabytes.
     """
+    thickness = np.full(len(face_ids), np.inf)
+    tree = mesh.triangles_tree                           # R-tree, built once by trimesh
+    for start in range(0, len(face_ids), RAY_BATCH):
+        part = face_ids[start:start + RAY_BATCH]
+        thickness[start:start + RAY_BATCH] = _ray_batch(mesh, tree, part, max_dist)
+    return thickness
+
+
+def _ray_batch(mesh: trimesh.Trimesh, tree, face_ids: np.ndarray, max_dist: float) -> np.ndarray:
+    """Thickness for one batch of rays (see ``_short_ray_thickness``)."""
     origins = mesh.triangles_center[face_ids]
     directions = -mesh.face_normals[face_ids]           # into the material
     ends = origins + directions * max_dist
 
     # 1) Candidate triangles: those whose bounding box touches the segment's box.
-    tree = mesh.triangles_tree                           # R-tree, built once by trimesh
     ray_idx, tri_idx = _segment_candidates(tree, np.minimum(origins, ends),
                                            np.maximum(origins, ends))
 
