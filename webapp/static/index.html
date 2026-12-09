@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>printcheck</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <!-- three.js is bundled locally (static/vendor), so the page works offline. -->
+  <script type="importmap">
+    { "imports": { "three": "/static/vendor/three.module.js" } }
+  </script>
+</head>
+<body>
+  <div class="app">
+    <!-- ============ Sidebar: input + results ============ -->
+    <aside class="sidebar">
+      <header class="brand">
+        <div class="logo" aria-hidden="true">▲</div>
+        <div>
+          <h1>printcheck</h1>
+          <p>3D-Modelle auf Druckbarkeit prüfen</p>
+        </div>
+      </header>
+
+      <section class="panel">
+        <label class="drop" id="drop">
+          <input type="file" id="file" accept=".stl" hidden>
+          <span class="drop-icon" aria-hidden="true">⬆</span>
+          <span class="drop-title">STL-Datei wählen oder hierher ziehen</span>
+          <span class="drop-sub">Wird nur lokal auf diesem Rechner verarbeitet</span>
+        </label>
+
+        <div class="row">
+          <label class="field">
+            <span>Beispielmodell</span>
+            <select id="example"><option value="">– auswählen –</option></select>
+          </label>
+          <label class="field small">
+            <span>Mindestwand (mm)</span>
+            <input id="minWall" type="text" inputmode="decimal" value="0,8">
+          </label>
+        </div>
+        <p class="error" id="error" hidden></p>
+      </section>
+
+      <section id="results" hidden>
+        <div class="tabs" id="tabs" hidden>
+          <button class="tab active" data-view="original">Original</button>
+          <button class="tab" data-view="repaired">Repariert</button>
+        </div>
+
+        <div class="verdict" id="verdict"></div>
+        <div class="metrics" id="metrics"></div>
+
+        <h2>Prüfungen</h2>
+        <div id="checks"></div>
+
+        <div class="repair-box" id="repairBox" hidden>
+          <h2>Reparatur</h2>
+          <ul id="repairActions"></ul>
+        </div>
+
+        <div class="actions">
+          <button class="btn primary" id="repairBtn">Automatisch reparieren</button>
+          <button class="btn" id="downloadStl" hidden>Reparierte STL herunterladen</button>
+          <button class="btn" id="downloadReport">HTML-Bericht herunterladen</button>
+        </div>
+      </section>
+
+      <footer class="foot">
+        Kein Medizinprodukt – ersetzt nicht die fachliche Kontrolle des Modells.
+      </footer>
+    </aside>
+
+    <!-- ============ 3D viewer ============ -->
+    <main class="viewer" id="viewer">
+      <canvas id="canvas"></canvas>
+
+      <div class="empty" id="empty">
+        <div class="empty-art" aria-hidden="true">
+          <div class="cube"></div>
+        </div>
+        <p>Lade eine STL-Datei oder wähle ein Beispielmodell.</p>
+        <p class="hint">Problemstellen werden im Modell farbig markiert.</p>
+      </div>
+
+      <div class="toolbar" id="toolbar" hidden>
+        <button class="tool" id="resetView" title="Ansicht zurücksetzen">⟲ Ansicht</button>
+        <button class="tool" id="toggleWire" title="Drahtgitter ein/aus">▦ Gitter</button>
+        <button class="tool" id="toggleXray" title="Modell durchsichtig machen">◐ Röntgen</button>
+      </div>
+
+      <div class="legend" id="legend" hidden></div>
+      <div class="help" id="help" hidden>Ziehen: drehen · Rechtsklick/⇧: verschieben · Scrollen: zoomen</div>
+
+      <div class="loading" id="loading" hidden>
+        <div class="spinner"></div>
+        <p id="loadingText">Prüfe Modell …</p>
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

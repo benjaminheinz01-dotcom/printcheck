@@ -1,0 +1,10 @@
+# Runtime
+trimesh>=4.0
+numpy>=1.24
+scipy>=1.10        # used by trimesh for graph and geometry operations
+networkx>=3.0      # used by trimesh for connected components
+rtree>=1.1         # spatial index for the fast wall-thickness check
+flask>=3.0         # local web interface (webapp/)
+
+# Tests
+pytest>=7.0

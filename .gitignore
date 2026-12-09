@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# macOS
+.DS_Store
+
+# Generated output (reports and repaired models)
+*_bericht.html
+*_repariert.stl
+
+# Never commit patient data: keep real scans/models outside the repo
+# or in this folder, which is ignored.
+private/
+*.dcm
+*.nii
+*.nii.gz
