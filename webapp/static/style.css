@@ -103,7 +103,12 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
   border: 1px solid var(--line); background: var(--panel); padding: 3px 8px; border-radius: 8px;
   font-size: 12px; cursor: pointer;
 }
-.mini[aria-pressed="false"] { opacity: .5; }
+.mini:hover { border-color: var(--accent); }
+.mini[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--hl) 22%, var(--panel)); border-color: var(--hl); font-weight: 600;
+}
+.mini[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
+.check .ctrl { flex-wrap: wrap; justify-content: flex-end; }
 
 .repair-box ul { margin: 0; padding-left: 18px; }
 .actions { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }

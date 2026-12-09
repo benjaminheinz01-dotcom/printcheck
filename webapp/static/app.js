@@ -91,7 +91,39 @@ function resize() {
 }
 new ResizeObserver(resize).observe(canvas.parentElement);
 
-renderer.setAnimationLoop(() => {
+// Camera flight for the "Zeigen" button: from -> to over FLIGHT_MS.
+const FLIGHT_MS = 650;
+let flight = null;          // { fromPos, fromTarget, toPos, toTarget, start }
+
+// Pulsing ring that marks the spot shown by "Zeigen" (small spots are easy
+// to miss otherwise). It always faces the camera and is drawn on top.
+const spotMarker = new THREE.Mesh(
+  new THREE.RingGeometry(0.85, 1, 48),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, side: THREE.DoubleSide }),
+);
+spotMarker.renderOrder = 20;
+spotMarker.visible = false;
+scene.add(spotMarker);
+let markerStart = 0;
+let markerSize = 1;
+controls.addEventListener("start", () => { flight = null; });   // user takes over
+
+renderer.setAnimationLoop((now) => {
+  if (flight) {
+    const t = Math.min((now - flight.start) / FLIGHT_MS, 1);
+    const ease = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;   // smooth start and stop
+    camera.position.lerpVectors(flight.fromPos, flight.toPos, ease);
+    controls.target.lerpVectors(flight.fromTarget, flight.toTarget, ease);
+    if (t === 1) flight = null;
+  }
+  if (spotMarker.visible) {
+    const age = (now - markerStart) / 1000;
+    const pulse = 1 + 0.25 * Math.sin(age * 6);
+    spotMarker.scale.setScalar(markerSize * pulse);
+    spotMarker.quaternion.copy(camera.quaternion);
+    spotMarker.material.opacity = Math.max(0, 1 - Math.max(0, age - 3) / 1.5);   // fade after 3 s
+    if (age > 4.5) spotMarker.visible = false;
+  }
   controls.update();
   renderer.render(scene, camera);
 });
@@ -187,6 +219,8 @@ function showModel(result) {
 }
 
 function resetView() {
+  flight = null;
+  spotMarker.visible = false;
   const d = modelRadius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.1;
   camera.position.set(d * 0.6, d * 0.45, d * 0.65);
   camera.near = d / 100;
@@ -196,25 +230,93 @@ function resetView() {
   controls.update();
 }
 
-/** Point the camera at a group of triangles (the "Zeigen" button). */
-function focusFaces(faceIds) {
-  if (!modelMesh || faceIds.length === 0) return;
+/**
+ * Group problem triangles into separate "spots" (problem areas).
+ *
+ * Problems are often scattered: a few thin triangles here, a few there.
+ * Pointing the camera at all of them at once would just show the whole
+ * model. So we sort triangles into a 3D grid of cells (like squared paper,
+ * but in 3D) and join neighbouring occupied cells into one spot.
+ * Returns spots sorted by size: [{ faces, centre, normal, size }, ...].
+ */
+function clusterFaces(faceIds) {
   const pos = modelMesh.geometry.attributes.position;
-  const box = new THREE.Box3();
-  const p = new THREE.Vector3();
   modelGroup.updateMatrixWorld();
+  const m = modelGroup.matrixWorld;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const cell = modelRadius * 0.08;
+  const cells = new Map();                             // "i,j,k" -> list of face entries
+
   for (const f of faceIds) {
-    for (let k = 0; k < 3; k++) {
-      // local model coordinates -> scene coordinates (includes the Z-up turn)
-      box.expandByPoint(p.fromBufferAttribute(pos, f * 3 + k).applyMatrix4(modelGroup.matrixWorld));
-    }
+    a.fromBufferAttribute(pos, f * 3).applyMatrix4(m);
+    b.fromBufferAttribute(pos, f * 3 + 1).applyMatrix4(m);
+    c.fromBufferAttribute(pos, f * 3 + 2).applyMatrix4(m);
+    const centre = a.clone().add(b).add(c).divideScalar(3);
+    // Outward direction of the triangle (cross product of two edges), weighted by area.
+    const normal = b.clone().sub(a).cross(c.clone().sub(a));
+    const key = [centre.x, centre.y, centre.z].map((v) => Math.floor(v / cell)).join(",");
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push({ f, centre, normal });
   }
-  const centre = box.getCenter(new THREE.Vector3());
-  const size = Math.max(box.getSize(new THREE.Vector3()).length(), modelRadius * 0.25);
-  const dir = camera.position.clone().sub(controls.target).normalize();
-  controls.target.copy(centre);
-  camera.position.copy(centre).addScaledVector(dir, size * 1.6);
-  controls.update();
+
+  // Connected occupied cells (26 neighbours) form one spot.
+  const spots = [];
+  const seen = new Set();
+  for (const start of cells.keys()) {
+    if (seen.has(start)) continue;
+    seen.add(start);
+    const stack = [start];
+    const entries = [];
+    while (stack.length) {
+      const key = stack.pop();
+      entries.push(...cells.get(key));
+      const [i, j, k] = key.split(",").map(Number);
+      for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) for (let dk = -1; dk <= 1; dk++) {
+        const n = `${i + di},${j + dj},${k + dk}`;
+        if (cells.has(n) && !seen.has(n)) { seen.add(n); stack.push(n); }
+      }
+    }
+    const box = new THREE.Box3();
+    const normal = new THREE.Vector3();
+    for (const e of entries) { box.expandByPoint(e.centre); normal.add(e.normal); }
+    spots.push({
+      faces: entries.map((e) => e.f),
+      centre: box.getCenter(new THREE.Vector3()),
+      size: box.getSize(new THREE.Vector3()).length(),
+      normal: normal.lengthSq() > 0 ? normal.normalize() : null,
+    });
+  }
+  return spots.sort((x, y) => y.faces.length - x.faces.length);
+}
+
+/** Fly the camera to one spot, looking at it from outside, and mark it. */
+function showSpot(spot) {
+  const dist = Math.max(spot.size * 2.5, modelRadius * 0.45);
+  // Look along the spot's outward direction. The model is centred at the
+  // origin, so "from the middle towards the spot" is a good fallback when the
+  // normals cancel out (e.g. a small loose sphere) or point inwards (flipped faces).
+  const radial = spot.centre.clone().normalize();
+  let dir = spot.normal ? spot.normal.clone() : radial;
+  if (radial.lengthSq() > 0 && dir.dot(radial) < -0.2) dir = radial;
+  if (dir.lengthSq() === 0) dir = camera.position.clone().sub(controls.target).normalize();
+  flight = {
+    fromPos: camera.position.clone(),
+    fromTarget: controls.target.clone(),
+    toPos: spot.centre.clone().addScaledVector(dir, dist),
+    toTarget: spot.centre.clone(),
+    start: performance.now(),
+  };
+  spotMarker.position.copy(spot.centre);
+  markerSize = Math.max(spot.size * 0.6, dist * 0.06);
+  markerStart = performance.now();
+  spotMarker.material.opacity = 1;
+  spotMarker.visible = true;
+
+  // On small screens the 3D view sits above the list: bring it into view.
+  const viewer = $("viewer");
+  if (viewer.getBoundingClientRect().bottom < 0 || viewer.getBoundingClientRect().top > window.innerHeight * 0.5) {
+    viewer.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 }
 
 function toggleWire(on) {
@@ -321,7 +423,8 @@ function renderResults() {
     const controlsHtml = hl && check.face_count > 0 ? `
       <div class="ctrl">
         <span class="swatch" title="Farbe im Modell"></span>
-        <button class="mini" data-act="toggle" aria-pressed="${state.visible[check.key]}">Markieren</button>
+        <button class="mini" data-act="toggle" aria-pressed="${state.visible[check.key]}">
+          ${state.visible[check.key] ? "Markiert" : "Markierung aus"}</button>
         <button class="mini" data-act="focus">Zeigen</button>
       </div>` : "<div></div>";
     el.innerHTML = `
@@ -329,13 +432,28 @@ function renderResults() {
         ${escapeHtml(check.title)}</div>
       ${controlsHtml}
       <div class="msg">${escapeHtml(check.message)}</div>`;
-    el.querySelector('[data-act="toggle"]')?.addEventListener("click", (e) => {
-      state.visible[check.key] = !state.visible[check.key];
-      e.currentTarget.setAttribute("aria-pressed", state.visible[check.key]);
+    const toggleBtn = el.querySelector('[data-act="toggle"]');
+    const setToggle = (on) => {
+      state.visible[check.key] = on;
+      toggleBtn.setAttribute("aria-pressed", on);
+      toggleBtn.textContent = on ? "Markiert" : "Markierung aus";
       recolor();
+    };
+    toggleBtn?.addEventListener("click", () => setToggle(!state.visible[check.key]));
+
+    // "Zeigen" steps through the problem spots: 1 of N, 2 of N, ...
+    let spots = null;
+    let spotIndex = -1;
+    el.querySelector('[data-act="focus"]')?.addEventListener("click", (e) => {
+      if (!modelMesh) return;
+      if (!spots) spots = clusterFaces(state.faceCache[check.key]);
+      if (!spots.length) return;
+      if (!state.visible[check.key]) setToggle(true);   // what we show must be coloured
+      spotIndex = (spotIndex + 1) % spots.length;
+      showSpot(spots[spotIndex]);
+      e.currentTarget.textContent = spots.length > 1
+        ? `Stelle ${spotIndex + 1}/${spots.length} → nächste` : "Zeigen";
     });
-    el.querySelector('[data-act="focus"]')?.addEventListener("click", () =>
-      focusFaces(state.faceCache[check.key]));
     $("checks").appendChild(el);
   }
 
